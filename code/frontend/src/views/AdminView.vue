@@ -2,9 +2,11 @@
 import { computed, ref } from 'vue'
 import { api } from '../api/index.js'
 import { session, usePaged } from '../composables/state.js'
-import { formatDate, formatNumber, taskStatuses, transactionTypes } from '../domain/tasks.js'
+import { formatDate, formatNumber, reviewStatuses, taskStatuses, transactionTypes } from '../domain/tasks.js'
 import { complaintActions } from '../domain/admin.js'
 import AdminDecision from '../components/AdminDecision.vue'
+import AdminCreditAdjustModal from '../components/AdminCreditAdjustModal.vue'
+import AdminReviewModal from '../components/AdminReviewModal.vue'
 import SystemNoticeModal from '../components/SystemNoticeModal.vue'
 import AppIcon from '../components/AppIcon.vue'
 import AsyncPanel from '../components/AsyncPanel.vue'
@@ -19,11 +21,14 @@ const actorId = ref('')
 const logAction = ref('')
 const filters = ref({})
 const selected = ref(null)
+const selectedCredit = ref(null)
+const selectedReview = ref(null)
 const noticeOpen = ref(false)
 const tabs = {
   'cancellation-requests': '取消裁决',
   appeals: '任务申诉',
   complaints: '投诉处理',
+  'task-reviews': '发布复核',
   users: '用户查询',
   tasks: '任务查询',
   transactions: '交易流水',
@@ -42,6 +47,7 @@ const statuses = computed(
       },
       appeals: { PENDING: '待处理', DECIDED: '已裁决' },
       complaints: { PENDING: '待处理', PROCESSED: '已处理' },
+      'task-reviews': reviewStatuses,
       tasks: taskStatuses,
     })[section.value] ?? {},
 )
@@ -52,9 +58,9 @@ const { items, total, page, size, loading, error, reload } = usePaged(
     const query = { ...pagination, ...filters.value }
     if (Object.keys(statuses.value).length) query.status = status.value
     if (section.value === 'users' || section.value === 'tasks') query.keyword = search.value
-    return section.value === 'tasks'
-      ? api.tasks(query, signal)
-      : api.adminList(section.value, query, signal)
+    if (section.value === 'tasks') return api.tasks(query, signal)
+    if (section.value === 'task-reviews') return api.adminTaskReviews(query, signal)
+    return api.adminList(section.value, query, signal)
   },
   [section, status, search, filters],
 )
@@ -62,9 +68,8 @@ function switchSection(value) {
   if (pendingSections.includes(value)) return
   selected.value = null
   status.value =
-    { 'cancellation-requests': 'PENDING_ADMIN', appeals: 'PENDING', complaints: 'PENDING' }[
-      value
-    ] ?? ''
+    { 'cancellation-requests': 'PENDING_ADMIN', appeals: 'PENDING', complaints: 'PENDING',
+      'task-reviews': 'PENDING_REVIEW' }[value] ?? ''
   section.value = value
   search.value = ''
   keyword.value = ''
@@ -83,10 +88,12 @@ function applySearch() {
         ? { actorId: actorId.value.trim(), action: logAction.value.trim() }
         : {}
 }
-const canHandle = (item) =>
-  section.value === 'cancellation-requests'
-    ? item.status === 'PENDING_ADMIN'
-    : ['appeals', 'complaints'].includes(section.value) && item.status === 'PENDING'
+const canHandle = (item) => {
+  if (section.value === 'cancellation-requests') return item.status === 'PENDING_ADMIN'
+  if (['appeals', 'complaints'].includes(section.value)) return item.status === 'PENDING'
+  if (section.value === 'task-reviews') return item.reviewStatus === 'PENDING_REVIEW'
+  return false
+}
 const labelForStatus = (value) => statuses.value[value] ?? value
 </script>
 <template>
@@ -183,6 +190,7 @@ const labelForStatus = (value) => statuses.value[value] ?? value
                   <th>角色</th>
                   <th>联系方式</th>
                   <th>注册时间</th>
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -195,6 +203,11 @@ const labelForStatus = (value) => statuses.value[value] ?? value
                   <td>{{ item.role === 'ADMIN' ? '管理员' : '普通用户' }}</td>
                   <td>{{ item.phone || '—' }}</td>
                   <td>{{ formatDate(item.createdAt) }}</td>
+                  <td>
+                    <button class="button secondary small" @click="selectedCredit = item">
+                      复核调分
+                    </button>
+                  </td>
                 </tr>
               </tbody>
             </template>
@@ -275,6 +288,45 @@ const labelForStatus = (value) => statuses.value[value] ?? value
                       @click="selected = item"
                     >
                       处理
+                    </button>
+                    <span v-else class="small muted">已处理</span>
+                  </td>
+                </tr>
+              </tbody>
+            </template>
+            <template v-else-if="section === 'task-reviews'">
+              <thead>
+                <tr>
+                  <th>任务</th>
+                  <th>发布者</th>
+                  <th>报酬</th>
+                  <th>截止时间</th>
+                  <th>复核状态</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in items" :key="item.taskId">
+                  <td>
+                    <RouterLink
+                      class="text-link"
+                      :to="{ name: 'task-detail', params: { taskId: item.taskId } }"
+                    >
+                      {{ item.title }}
+                    </RouterLink>
+                    <small>#{{ item.taskId }}</small>
+                  </td>
+                  <td>#{{ item.publisherId }}</td>
+                  <td>{{ formatNumber(item.reward) }}</td>
+                  <td>{{ formatDate(item.deadline) }}</td>
+                  <td>{{ reviewStatuses[item.reviewStatus] || item.reviewStatus }}</td>
+                  <td>
+                    <button
+                      v-if="canHandle(item)"
+                      class="button secondary small"
+                      @click="selectedReview = item"
+                    >
+                      复核
                     </button>
                     <span v-else class="small muted">已处理</span>
                   </td>
@@ -405,6 +457,12 @@ const labelForStatus = (value) => statuses.value[value] ?? value
       />
     </section>
     <AdminDecision v-if="selected" :kind="section" :record="selected" @close="selected = null" />
+    <AdminCreditAdjustModal
+      v-if="selectedCredit"
+      :record="selectedCredit"
+      @close="selectedCredit = null"
+    />
+    <AdminReviewModal v-if="selectedReview" :record="selectedReview" @close="selectedReview = null" />
     <SystemNoticeModal v-if="noticeOpen" @close="noticeOpen = false" />
   </section>
 </template>

@@ -6,6 +6,12 @@ export const taskStatuses = {
   CANCELLED: '已取消',
 }
 
+export const reviewStatuses = {
+  PENDING_REVIEW: '待复核',
+  APPROVED: '已通过',
+  REJECTED: '已驳回',
+}
+
 export const transactionTypes = {
   INCOME: '入账',
   EXPENSE: '支出',
@@ -46,11 +52,13 @@ export function taskPermissions(task, user, now = Date.now()) {
     user && task.runnerId != null && String(task.runnerId) === String(user.userId),
   )
   const participant = publisher || runner
+  const reviewOpen = task.reviewStatus !== 'PENDING_REVIEW' && task.reviewStatus !== 'REJECTED'
   return {
     accept: Boolean(
       user &&
         !publisher &&
         !task.runnerId &&
+        reviewOpen &&
         task.status === 'WAITING_FOR_TAKER' &&
         Date.parse(task.deadline) > now,
     ),

@@ -12,6 +12,7 @@ import edu.campus.taskplatform.common.TaskException;
 import edu.campus.taskplatform.common.web.Pagination;
 import edu.campus.taskplatform.complaint.dto.ComplaintActionRequest;
 import edu.campus.taskplatform.complaint.dto.CreateComplaintRequest;
+import edu.campus.taskplatform.credit.CreditScoreService;
 import edu.campus.taskplatform.task.TaskRepository;
 
 import org.springframework.data.domain.Sort;
@@ -25,13 +26,16 @@ public class ComplaintService {
 	private final CurrentUserService currentUserService;
 	private final TaskRepository taskRepository;
 	private final AppUserRepository userRepository;
+	private final CreditScoreService creditScoreService;
 
 	public ComplaintService(ComplaintRepository repository, CurrentUserService currentUserService,
-			TaskRepository taskRepository, AppUserRepository userRepository) {
+			TaskRepository taskRepository, AppUserRepository userRepository,
+			CreditScoreService creditScoreService) {
 		this.repository = repository;
 		this.currentUserService = currentUserService;
 		this.taskRepository = taskRepository;
 		this.userRepository = userRepository;
+		this.creditScoreService = creditScoreService;
 	}
 
 	@Transactional
@@ -85,14 +89,43 @@ public class ComplaintService {
 		if (complaint.getStatus() != ComplaintStatus.PENDING) {
 			throw new TaskException(ErrorCode.DUPLICATE_ACTION, "投诉已处理，请刷新列表");
 		}
-		if (request.actions().stream().anyMatch(action -> !action.supportsRecordOnly())
-				|| request.creditAdjustment() != null || request.financialAdjustment() != null) {
-			throw new TaskException(ErrorCode.VALIDATION_ERROR, "当前仅支持投诉处理留痕，处罚功能暂未开放");
+		if (request.actions() == null || request.actions().isEmpty()) {
+			throw new TaskException(ErrorCode.VALIDATION_ERROR, "处理方式不能为空");
 		}
 		if (new HashSet<>(request.actions()).size() != request.actions().size()) {
 			throw new TaskException(ErrorCode.VALIDATION_ERROR, "处理方式不能重复");
 		}
-		complaint.process(admin.userId(), request.actions(), request.decisionNote().trim());
+		boolean deducts = request.actions().contains(ComplaintAction.CREDIT_ADJUSTMENT);
+		for (ComplaintAction action : request.actions()) {
+			if (!action.isOpen()) {
+				throw new TaskException(ErrorCode.VALIDATION_ERROR, "该处理方式暂未开放");
+			}
+		}
+		if (request.financialAdjustment() != null) {
+			throw new TaskException(ErrorCode.VALIDATION_ERROR, "账务处理暂未开放");
+		}
+		if (deducts) {
+			if (complaint.getTargetUserId() == null) {
+				throw new TaskException(ErrorCode.VALIDATION_ERROR, "扣分必须针对被投诉用户，任务内容举报不能扣分");
+			}
+			Integer delta = request.creditAdjustment();
+			if (delta == null || (delta != -2 && delta != -5 && delta != -10)) {
+				throw new TaskException(ErrorCode.VALIDATION_ERROR, "扣分档位仅支持 -2、-5、-10");
+			}
+		}
+		else if (request.creditAdjustment() != null) {
+			throw new TaskException(ErrorCode.VALIDATION_ERROR, "未选择扣分时不能填写扣分值");
+		}
+		String note = request.decisionNote() == null ? "" : request.decisionNote().trim();
+		if (note.isBlank()) {
+			throw new TaskException(ErrorCode.VALIDATION_ERROR, "处理说明不能为空");
+		}
+
+		complaint.process(admin.userId(), request.actions(), note);
+		if (deducts) {
+			creditScoreService.applyComplaintPenalty(complaint.getTargetUserId(), complaintId.toString(),
+					request.creditAdjustment(), "投诉成立：" + note, admin.userId());
+		}
 		return ComplaintDto.from(complaint);
 	}
 

@@ -222,3 +222,26 @@ cd code\frontend; npm install; npm run dev    # 5173
 - `lowStarOutsideThirtyDayWindowIsTreatedAsFirstLowStar`：31 天前的旧低星不参与去重，本次仍按首次低星扣分。
 
 修复后回归：后端 **154 tests, 0 failures**；前端 **41 pass**，构建成功；真实 PostgreSQL 上修复版后端启动正常，跑腿员 83 分、3 条记录读取正确。
+
+---
+
+# 2026-11-26 补闭环 · 投诉扣分 / 管理员复核调分 / 发布复核队列
+
+> 本轮把管理端测试用例中原先标注“暂未实现”的三项核心能力落地，前后端 + 集成测试一次做完；API 约定与 OpenAPI 同步更新。下文覆盖 2026-11-18 节中“未接入”的旧口径，以本节为准。
+
+## 已实现
+
+- **投诉成立扣分**：`ComplaintAction` 开放 `WARNING / LOG_ONLY / OFFLINE_REFERRAL / CREDIT_ADJUSTMENT`；扣分档位固定 `-2`（轻微）/ `-5`（一般）/ `-10`（严重），事实依据写入处理说明；以投诉 ID 幂等，同一投诉只扣一次；写入 `COMPLAINT_UPHELD` 信用分记录并发送分值变化通知。内容举报（无 `targetUserId`）不可扣分；未选扣分动作不得携带调整字段。
+- **管理员复核调分**：`POST /api/v1/admin/users/{userId}/credit-adjustment`，非零整数幅度（-100 ~ 100）+ 必填说明；追加 `ADMIN_REVIEW_ADJUSTMENT` 记录，记录操作管理员 ID、前后分值与原因，不覆盖历史；分值截断 0–100。
+- **低分任务发布复核队列**：`TaskReviewStatus`（`PENDING_REVIEW / APPROVED / REJECTED`），分数 `<60` 发布即入待复核；待复核任务不进公开列表、他人不可接单；`AdminTaskReviewService` 批准后公开，驳回后任务转 `CANCELLED`、冻结报酬全额解冻并通知发布者。接口：`GET /api/v1/admin/task-reviews`、`POST .../{taskId}/approve`、`POST .../{taskId}/reject`。
+- 前端：管理工作台新增“发布复核”标签页、用户行“复核调分”按钮；投诉处理弹窗开放扣分项与档位选择；单测同步更新。
+
+## 仍未实现（边界，不要在测试文档里标通过）
+
+- 账务补偿/追回（`FINANCIAL_ADJUSTMENT`）、限期功能限制（`FUNCTION_RESTRICTION`）、冻结账号（`ACCOUNT_FREEZE`）：返回 400，投诉保持待处理。
+- `<60` 禁接单的接单拦截执行、分值恢复至 75 自动解除限制、取消责任方扣分、连续履约恢复、异常订单超时责任确认、双人复核、操作日志查询。
+
+## 回归
+
+- 后端：`AdminCreditReviewIntegrationTest`（投诉扣分留痕+通知、非法输入留待处理、管理员调分记录 adminId 与边界截断、发布入队/批准/驳回解冻）+ `AdminEndpointsIntegrationTest` 通过；全量 `mvnw test` 退出码 0。
+- 前端：`npm test` 42 pass，`npm run build` 成功。

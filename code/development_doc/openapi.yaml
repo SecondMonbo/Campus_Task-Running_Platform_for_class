@@ -997,7 +997,7 @@ paths:
     post:
       tags: [Complaints, Admin]
       summary: 管理员处理投诉
-      description: 当前仅保存处理留痕，开放 WARNING、LOG_ONLY、OFFLINE_REFERRAL，不自动通知或执行处罚。保存方式、说明、管理员和时间；事务内加锁，只允许从 PENDING 处理一次，重复或并发处理返回 409 DUPLICATE_ACTION。
+      description: 开放留痕动作与投诉成立扣分（-2/-5/-10）；账务处理、功能限制、冻结账号暂未开放。保存方式、说明、管理员和时间；事务内加锁，只允许从 PENDING 处理一次，重复或并发处理返回 409 DUPLICATE_ACTION。
       operationId: handleComplaint
       parameters:
         - $ref: '#/components/parameters/CsrfToken'
@@ -1052,6 +1052,134 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/admin/users/{userId}/credit-adjustment:
+    post:
+      tags: [Admin, Credit]
+      summary: 管理员复核调整信用分
+      description: 仅 ADMIN 可访问；填写非零整数幅度与复核说明，调整后分值截断在 0–100，追加“管理员复核调整”记录并追溯管理员 ID。
+      operationId: adminAdjustCredit
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[1-9][0-9]{0,18}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminCreditAdjustRequest'
+      responses:
+        '200':
+          description: 调整完成，返回该用户最新信用分概览
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyCreditResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/admin/task-reviews:
+    get:
+      tags: [Admin, Tasks]
+      summary: 查询发布复核队列
+      description: 仅 ADMIN 可访问；按复核状态筛选待复核 / 已通过 / 已驳回任务，分页返回。
+      operationId: listTaskReviews
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/TaskReviewStatus'
+      responses:
+        '200':
+          description: 分页复核任务列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskPageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/admin/task-reviews/{taskId}/approve:
+    post:
+      tags: [Admin, Tasks]
+      summary: 复核通过任务
+      description: 仅 ADMIN 可访问；待复核任务批准后转为公开可见；重复处理返回 409。
+      operationId: approveTaskReview
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/TaskId'
+      responses:
+        '200':
+          description: 复核通过
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/admin/task-reviews/{taskId}/reject:
+    post:
+      tags: [Admin, Tasks]
+      summary: 复核驳回任务
+      description: 仅 ADMIN 可访问；待复核任务驳回后转为已取消，冻结报酬全额解冻退回发布者，并通知发布者。
+      operationId: rejectTaskReview
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/TaskId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskReviewRejectRequest'
+      responses:
+        '200':
+          description: 已驳回并取消任务
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/ServerError'
 
@@ -1370,6 +1498,9 @@ components:
     TaskStatus:
       type: string
       enum: [WAITING_FOR_TAKER, IN_PROGRESS, WAITING_FOR_ACCEPTANCE, COMPLETED, CANCELLED]
+    TaskReviewStatus:
+      type: string
+      enum: [PENDING_REVIEW, APPROVED, REJECTED]
     CancellationStatus:
       type: string
       enum: [PENDING_RESPONSE, PENDING_ADMIN, APPROVED, ARBITRATED]
@@ -1655,6 +1786,8 @@ components:
           type: string
         status:
           $ref: '#/components/schemas/TaskStatus'
+        reviewStatus:
+          $ref: '#/components/schemas/TaskReviewStatus'
         publisherId:
           type: string
         runnerId:
@@ -2127,7 +2260,7 @@ components:
           maxLength: 2000
     ComplaintActionRequest:
       type: object
-      description: 当前仅开放处理留痕；处罚动作及调整字段返回 400，投诉保持待处理。
+      description: 开放留痕动作与投诉成立扣分；账务处理、功能限制、冻结账号及对应调整字段返回 400，投诉保持待处理。
       additionalProperties: false
       required: [actions, decisionNote]
       properties:
@@ -2140,7 +2273,8 @@ components:
             $ref: '#/components/schemas/ComplaintAction'
         creditAdjustment:
           type: integer
-          description: 预留字段，当前不允许提交，提交返回 400。
+          enum: [-2, -5, -10]
+          description: 选择 CREDIT_ADJUSTMENT 时必填的扣分档位；未选择扣分动作时不得提交。
         financialAdjustment:
           type: integer
           description: 预留字段，当前不允许提交，提交返回 400。
@@ -2149,12 +2283,43 @@ components:
           minLength: 1
           maxLength: 1000
       example:
-        actions: [LOG_ONLY]
-        decisionNote: 已核对情况并记录处理结论。
+        actions: [CREDIT_ADJUSTMENT, LOG_ONLY]
+        creditAdjustment: -5
+        decisionNote: 重复不履约，造成实际影响，按一般违约扣 5 分。
     ComplaintAction:
       type: string
       enum: [WARNING, CREDIT_ADJUSTMENT, FINANCIAL_ADJUSTMENT, FUNCTION_RESTRICTION, ACCOUNT_FREEZE, LOG_ONLY, OFFLINE_REFERRAL]
-      description: 当前仅开放 WARNING（记录提醒与警告）、LOG_ONLY（处理留痕）、OFFLINE_REFERRAL（记录线下移交）；提醒和移交需另行完成，其余处罚暂未开放。
+      description: 开放 WARNING（记录提醒与警告）、LOG_ONLY（处理留痕）、OFFLINE_REFERRAL（记录线下移交）、CREDIT_ADJUSTMENT（投诉成立扣分）；账务处理、功能限制、冻结账号暂未开放。
+    AdminCreditAdjustRequest:
+      type: object
+      additionalProperties: false
+      required: [delta, reason]
+      properties:
+        delta:
+          type: integer
+          minimum: -100
+          maximum: 100
+          description: 请求变动值；最终分值由服务端截断在 0–100。
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: 复核调整说明，必填并写入变更记录。
+      example:
+        delta: 3
+        reason: 复核后确认无责，恢复 3 分。
+    TaskReviewRejectRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: 驳回原因，随任务取消一并留痕并通知发布者。
+      example:
+        reason: 信息虚假，不符合发布规则。
     Complaint:
       type: object
       required: [complaintId, reporterId, category, description, status, actions, createdAt]

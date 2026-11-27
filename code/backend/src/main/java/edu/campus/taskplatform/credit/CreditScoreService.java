@@ -121,6 +121,16 @@ public class CreditScoreService {
     @Transactional
     public CreditScoreRecord applyEvent(long userId, CreditEventType type, String sourceId,
                                        int requestedDelta, String reason) {
+        return applyEvent(userId, type, sourceId, requestedDelta, reason, null);
+    }
+
+    /**
+     * 记一次信用事件；{@code adminId} 仅管理员复核调整、投诉处罚等管理操作时填写，
+     * 用于在变更记录上追溯操作管理员。同一 (eventType, sourceId) 只记一次，重复调用返回 null。
+     */
+    @Transactional
+    public CreditScoreRecord applyEvent(long userId, CreditEventType type, String sourceId,
+                                       int requestedDelta, String reason, Long adminId) {
         if (sourceId != null && !sourceId.isBlank()
                 && recordRepository.existsByEventTypeAndSourceId(type, sourceId)) {
             return null;
@@ -143,9 +153,44 @@ public class CreditScoreService {
 
         CreditScoreRecord record = recordRepository.save(new CreditScoreRecord(
                 UUID.randomUUID().toString(), userId, type, sourceId, reason,
-                requestedDelta, actual, before, after, null, now));
+                requestedDelta, actual, before, after, adminId, now));
         notifyChange(userId, type, actual, before, after, reason);
         return record;
+    }
+
+    /**
+     * 投诉成立扣分：仅允许 -2 / -5 / -10 三档，以投诉 ID 幂等；扣分依据写入处理说明。
+     */
+    @Transactional
+    public CreditScoreRecord applyComplaintPenalty(long userId, String complaintId,
+                                                   int requestedDelta, String reason,
+                                                   Long adminId) {
+        if (requestedDelta != -2 && requestedDelta != -5 && requestedDelta != -10) {
+            throw new TaskException(ErrorCode.VALIDATION_ERROR, "投诉扣分档位仅支持 -2、-5、-10");
+        }
+        return applyEvent(userId, CreditEventType.COMPLAINT_UPHELD, "complaint:" + complaintId,
+                requestedDelta, reason, adminId);
+    }
+
+    /**
+     * 管理员复核调整：由管理员指定整数变动并填写复核说明，调整后分值截断在 0–100；
+     * 每条调整独立留痕（不覆盖历史），记录操作管理员 ID。
+     */
+    @Transactional
+    public CreditScoreRecord adminReviewAdjust(Long adminId, long targetUserId, int requestedDelta,
+                                               String reason) {
+        if (!userRepository.existsById(targetUserId)) {
+            throw new TaskException(ErrorCode.RESOURCE_NOT_FOUND, "被调整用户不存在");
+        }
+        if (requestedDelta < -100 || requestedDelta > 100) {
+            throw new TaskException(ErrorCode.VALIDATION_ERROR, "调整幅度必须在 -100 到 100 之间");
+        }
+        if (reason == null || reason.isBlank()) {
+            throw new TaskException(ErrorCode.VALIDATION_ERROR, "复核调整必须填写说明");
+        }
+        String sourceId = "admin-adjust:" + UUID.randomUUID();
+        return applyEvent(targetUserId, CreditEventType.ADMIN_REVIEW_ADJUSTMENT, sourceId,
+                requestedDelta, reason.trim(), adminId);
     }
 
     // ---------------------------------------------------------------

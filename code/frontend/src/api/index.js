@@ -52,4 +52,10 @@ export const api = {
   decideAppeal: (appealId, body) => post(`/admin/appeals/${id(appealId)}/decision`, body),
   handleComplaint: (complaintId, body) =>
     post(`/admin/complaints/${id(complaintId)}/actions`, body),
+  adminAdjustCredit: (userId, body) =>
+    post(`/admin/users/${id(userId)}/credit-adjustment`, body),
+  adminTaskReviews: (query, signal) => page('/admin/task-reviews', query, signal),
+  approveTaskReview: (taskId) => post(`/admin/task-reviews/${id(taskId)}/approve`),
+  rejectTaskReview: (taskId, body) =>
+    post(`/admin/task-reviews/${id(taskId)}/reject`, body),
 }

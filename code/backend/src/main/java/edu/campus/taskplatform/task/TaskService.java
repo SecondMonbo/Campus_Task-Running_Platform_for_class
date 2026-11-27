@@ -48,6 +48,9 @@ public class TaskService {
 
     private static final Logger log = LoggerFactory.getLogger(TaskService.class);
 
+    /** 信用分低于该值（受限档）的用户，新发布任务需经管理员复核后公开。 */
+    private static final int RESTRICTED_SCORE_BOUNDARY = 60;
+
     private final TaskRepository taskRepository;
     private final TaskOperationLogRepository operationLogRepository;
     private final TaskReviewRepository reviewRepository;
@@ -86,6 +89,10 @@ public class TaskService {
         Task task = new Task(taskId, publisher.userId(), req.getTitle(), req.getDescription(),
                 req.getReward(), req.getDeadline(), req.getPickupLocation(),
                 req.getDeliveryLocation(), now);
+        // 信用分低于 60 的受限用户，新发布任务进入复核队列，不进入公开待接单列表。
+        if (creditScoreService.scoreOf(publisher.userId()) < RESTRICTED_SCORE_BOUNDARY) {
+            task.markPendingReview();
+        }
         taskRepository.save(task);
         writeLog(taskId, publisher.userId(), "PUBLISH", "发布任务，报酬=" + req.getReward() + " 已冻结");
         return TaskView.from(task);
@@ -217,6 +224,9 @@ public class TaskService {
         }
         if (task.getStatus() != TaskStatus.WAITING_FOR_TAKER) {
             throw new TaskException(ErrorCode.TASK_STATE_CONFLICT, "任务已被他人接取或不在待接单状态");
+        }
+        if (task.getReviewStatus() != TaskReviewStatus.APPROVED) {
+            throw new TaskException(ErrorCode.TASK_STATE_CONFLICT, "任务尚未通过管理员复核，不可接单");
         }
         if (task.getDeadline().isBefore(Instant.now())) {
             throw new TaskException(ErrorCode.TASK_STATE_CONFLICT, "任务已过截止时间，不可接单");
@@ -411,6 +421,8 @@ public class TaskService {
     private Specification<Task> browseSpec(TaskStatus status, String keyword) {
         return (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
+            // 公开浏览列表不展示待复核任务；复核队列由管理端接口单独查询。
+            predicates.add(cb.notEqual(root.get("reviewStatus"), TaskReviewStatus.PENDING_REVIEW));
             if (status != null) {
                 predicates.add(cb.equal(root.get("status"), status));
             }

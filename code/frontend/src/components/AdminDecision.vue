@@ -9,7 +9,13 @@ import {
 } from '../domain/tasks.js'
 import AppModal from './AppModal.vue'
 import AsyncPanel from './AsyncPanel.vue'
-import { complaintActions, recordOnlyActions, validateComplaintDecision } from '../domain/admin.js'
+import {
+  complaintActions,
+  complaintPenaltyLevels,
+  penaltyActions,
+  recordOnlyActions,
+  validateComplaintDecision,
+} from '../domain/admin.js'
 const props = defineProps({ kind: String, record: Object })
 const emit = defineEmits(['close'])
 const busy = ref(false)
@@ -23,6 +29,7 @@ const form = ref({
   transferAmount: 0,
   decisionNote: '',
   actions: ['LOG_ONLY'],
+  creditAdjustment: -2,
 })
 const {
   data: task,
@@ -63,6 +70,9 @@ async function submit() {
     error.value = validateAppealDecision(body)
   } else {
     body = { actions: [...values.actions], decisionNote: values.decisionNote.trim() }
+    if (values.actions.includes('CREDIT_ADJUSTMENT')) {
+      body.creditAdjustment = values.creditAdjustment
+    }
     error.value = validateComplaintDecision(body)
   }
   if (error.value) return
@@ -196,12 +206,27 @@ async function submit() {
               v-model="form.actions"
               type="checkbox"
               :value="value"
-              :disabled="!recordOnlyActions.includes(value)"
+              :disabled="!recordOnlyActions.includes(value) && !penaltyActions.includes(value)"
             />
             {{ label }}
-            <span v-if="!recordOnlyActions.includes(value)" class="small muted">暂未开放</span>
+            <span
+              v-if="!recordOnlyActions.includes(value) && !penaltyActions.includes(value)"
+              class="small muted"
+              >暂未开放</span
+            >
           </label>
         </fieldset>
+        <label
+          v-if="form.actions.includes('CREDIT_ADJUSTMENT')"
+          class="field"
+        >
+          扣分档位
+          <select v-model="form.creditAdjustment">
+            <option v-for="level in complaintPenaltyLevels" :key="level.value" :value="level.value">
+              {{ level.label }}
+            </option>
+          </select>
+        </label>
         <label class="field">
           处理说明
           <textarea
@@ -209,12 +234,12 @@ async function submit() {
             required
             maxlength="1000"
             rows="4"
-            placeholder="说明处理依据、涉及对象与处理结论"
+            placeholder="说明处理依据、涉及对象与处理结论；选择扣分时须记录事实依据与档位理由"
           />
         </label>
       </template>
       <p v-if="kind === 'complaints'" class="notice">
-        本次仅保存处理记录。提醒与线下移交需另行完成；扣分、调账、限制功能和冻结账号暂未开放。
+        扣分按轻微 -2、一般 -5、严重 -10 三档执行；账务处理、限制功能和冻结账号暂未开放。
       </p>
       <p v-else class="notice">请核对处理结论和金额后提交。</p>
       <p v-if="error" class="form-error" role="alert">{{ error }}</p>

@@ -26,21 +26,23 @@
 | 取消申请与应答 | `POST /tasks/{taskId}/cancellation-requests`、`POST /cancellation-requests/{requestId}/response` | `CancellationController` + 真实会话、任务、账务适配器 | 已实现并通过数据库集成测试；业务操作共用事务 |
 | 取消申请管理 | `GET /admin/cancellation-requests`、`POST /admin/cancellation-requests/{requestId}/arbitration` | `AdminCancellationController` + 真实适配器 | 已实现；需登录闭环提供管理员会话 |
 | 完成任务申诉与管理 | `POST /tasks/{taskId}/appeals`、`GET /admin/appeals`、`POST /admin/appeals/{appealId}/decision` | `AppealController`、`AdminAppealController` + 真实适配器 | 已实现并通过数据库集成测试；账务流水 ID 写入申诉记录 |
-| 投诉提交与处理 | `POST /complaints`、`GET /admin/complaints`、`POST /admin/complaints/{complaintId}/actions` | `ComplaintController`、`AdminComplaintController` | 已实现提交、状态筛选、数据库分页及处理留痕；管理员双重鉴权与加锁防重复处理，处罚暂未开放 |
+| 投诉提交与处理 | `POST /complaints`、`GET /admin/complaints`、`POST /admin/complaints/{complaintId}/actions` | `ComplaintController`、`AdminComplaintController` | 已实现提交、状态筛选、数据库分页、处理留痕与投诉成立扣分（-2/-5/-10）；管理员双重鉴权与加锁防重复处理；账务处理、功能限制、冻结账号暂未开放 |
 | 管理员交易流水 | `GET /admin/transactions` | `AdminTransactionController` | 已实现全量查询、用户/任务精确筛选、数据库分页及稳定排序；仅管理员可访问 |
 | 管理员用户 | 管理工作台“用户查询”；`GET /admin/users` | `AdminUserController`、`AdminUserQueryService` | 已实现关键字模糊查询与数据库分页；仅管理员可访问，不返回密码哈希 |
+| 管理员复核调分 | 管理工作台“复核调分”；`POST /admin/users/{userId}/credit-adjustment` | `AdminCreditController`、`CreditScoreService` | 已实现；非零整数幅度 + 必填说明，截断 0–100，追加管理员复核调整记录并追溯管理员 ID |
+| 发布复核队列 | `GET /admin/task-reviews`、`POST /admin/task-reviews/{taskId}/approve`、`POST /admin/task-reviews/{taskId}/reject` | `AdminTaskReviewController`、`AdminTaskReviewService` | 已实现；低分用户发布任务入队，批准后公开，驳回取消并解冻报酬 |
 | 管理操作日志 | 目标接口 `GET /admin/operation-logs` | 无对应 Controller | **未实现**；管理工作台对应标签禁用并标注暂未开放 |
 | 管理员任务查询 | 管理员工作台复用 `GET /tasks` 并提交关键字等查询参数 | `TaskController` 普通任务列表路由 | 已有基本查询入口；尚无专用管理员筛选接口，发布时间区间、发布者筛选及状态变更记录等需求未覆盖 |
 | 用户资料与账号安全扩展 | 需求中的资料维护、密码修改/找回、连续登录失败锁定 | `GET /users/me/profile`、`PATCH /users/me`、`POST /users/me/password` | 资料查看/编辑与登录密码修改已实现；密码找回、连续失败锁定及 7 天登录态要求仍未实现或未验证 |
-| 信用分管理 | 信用分变更、查询展示、低信用分限制 | 目标规则见 `API约定.md` §4.4；尚无信用分服务、控制器及数据模型 | **尚未实现**；信用分与钱包虚拟币/流水分离，规则已细化但无可用接口 |
+| 信用分管理 | 信用分变更、查询展示、低信用分限制 | `CreditScoreService`、`CreditScoreController`、`AdminCreditController` 及 `credit_score` / `credit_score_record` 表 | 已实现初始 80 分、事件记分、投诉成立扣分、管理员复核调整、本人查询与他人档位展示；`<60` 禁接单执行、分值恢复解除、连续履约恢复与取消责任扣分尚未实现 |
 | 操作日志 | 任务模块内部操作记录 | `TaskOperationLog` 及任务服务写入逻辑 | 仅覆盖部分任务操作；尚无覆盖全系统关键操作的统一日志查询接口 |
 
 ## 对齐结论与优先级
 
 1. **已完成：核心任务和争议账务。** 任务发布、编辑、撤回、接单、送达、验收、结算、评价、取消与申诉裁决接口已实现；余额变更通过账务服务和流水记录处理。
-2. **已完成：通知与本阶段管理功能。** 通知列表/已读、系统通知发布、投诉提交及处理留痕、管理员交易流水查询、管理员用户查询已实现；管理端由服务端鉴权，未实现的操作日志入口保持禁用。
+2. **已完成：通知与本阶段管理功能。** 通知列表/已读、系统通知发布、投诉提交及处理留痕与成立扣分、管理员交易流水查询、管理员用户查询与复核调分、低分任务发布复核队列已实现；管理端由服务端鉴权，未实现的操作日志入口保持禁用。
 3. **P1：合并后环境验收。** 自动化测试使用 H2；仍需在干净 PostgreSQL 数据库验证 Flyway 迁移，并对关键页面和接口做联调验收。
-4. **后续需求缺口：信用分与账号安全。** 信用分变更、查询与低分限制尚未实现；资料查看/编辑和密码修改已完成，密码找回与连续登录失败锁定仍未覆盖，7 天登录态要求需核实。
-5. **后续管理端缺口。** 异常订单处理、完整任务筛选、统一操作日志查询，以及投诉处罚（扣信用分、调账、功能限制、冻结等）尚未完整实现。投诉处理目前仅保存有限处理留痕，不会自动处罚或通知。
+4. **后续需求缺口：信用分限制执行与账号安全。** `<60` 禁接单执行、分值恢复自动解除、连续履约恢复与取消责任扣分尚未实现；资料查看/编辑和密码修改已完成，密码找回与连续登录失败锁定仍未覆盖，7 天登录态要求需核实。
+5. **后续管理端缺口。** 异常订单处理、完整任务筛选、统一操作日志查询，以及投诉账务处理、限期功能限制、冻结账号尚未实现。投诉成立扣分已接入信用分，其余处罚动作仍返回 400 且投诉保持待处理。
 
 所有已实现接口应继续遵守 `{code, message, data}` 响应封装及分页 `{items, page, size, total}`；尚未实现接口应以需求文档和 OpenAPI 为后续契约，不应被视为已经联通。
