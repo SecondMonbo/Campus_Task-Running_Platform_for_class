@@ -3,9 +3,9 @@ info:
   title: 校园跑腿平台 API
   version: 1.0.0
   description: |
-    根据 API约定.md 整理的首版接口契约，可导入 Apifox。
-    业务接口尚在开发中；没有在需求约定中明确的字段以最小可用契约表示，
-    实现前应由前后端负责人共同确认，确认后同步更新本文件。
+    根据 API约定.md 整理的接口契约，可导入 Apifox。
+    本文件包含已实现接口及规划接口；实现状态以“前后端接口差异与ID统一.md”为准。
+    管理接口必须由后端校验 ADMIN 角色，不能仅依赖前端路由限制。
   contact:
     name: Campus Task Platform Team
 servers:
@@ -15,7 +15,7 @@ tags:
   - name: Auth
     description: 注册、登录与会话
   - name: Users
-    description: 当前用户资料
+    description: 用户及本人参与的任务
   - name: Tasks
     description: 跑腿任务与执行流程
   - name: Wallet
@@ -41,7 +41,7 @@ paths:
     post:
       tags: [Auth]
       summary: 注册普通用户
-      description: 写操作须携带 CSRF Token。请求中不得指定管理员角色。
+      description: 写操作须携带 CSRF Token。请求中不得指定管理员角色。注册成功后自动登录，并为新用户发放 100 虚拟币初始余额。
       operationId: register
       security: []
       parameters:
@@ -159,48 +159,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/CsrfToken'
 
-  /api/v1/users/me:
-    get:
-      tags: [Users]
-      summary: 查询本人资料
-      operationId: getMyProfile
-      responses:
-        '200':
-          description: 用户资料
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CurrentUserResponse'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '500':
-          $ref: '#/components/responses/ServerError'
-    patch:
-      tags: [Users]
-      summary: 修改本人资料
-      operationId: updateMyProfile
-      parameters:
-        - $ref: '#/components/parameters/CsrfToken'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateProfileRequest'
-      responses:
-        '200':
-          description: 修改后的用户资料
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CurrentUserResponse'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '500':
-          $ref: '#/components/responses/ServerError'
-
   /api/v1/users/me/tasks:
     get:
       tags: [Tasks]
@@ -232,6 +190,130 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/users/me/profile:
+    get:
+      tags: [Users]
+      summary: 查看本人资料（含信誉分展示预留字段）
+      operationId: getMyProfile
+      responses:
+        '200':
+          description: 当前用户资料
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/users/me:
+    patch:
+      tags: [Users]
+      summary: 编辑本人资料
+      description: 仅允许修改显示名和手机号；账号名、角色不可修改。身份取自登录会话。
+      operationId: updateMyProfile
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProfileRequest'
+      responses:
+        '200':
+          description: 资料已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/users/me/password:
+    post:
+      tags: [Users]
+      summary: 修改本人密码
+      description: 需提供当前密码；新密码需为 8-128 位且不能与当前密码相同。
+      operationId: changeMyPassword
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '200':
+          description: 密码已修改
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyDataResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/users/me/credit:
+    get:
+      tags: [Users]
+      summary: 查看本人信用分与变更记录
+      description: 返回精确分值（0-100）、档位、权限与恢复说明，以及变更记录分页。
+      operationId: getMyCredit
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 本人信用分概览
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyCreditResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/users/{userId}/profile:
+    get:
+      tags: [Users]
+      summary: 查看他人主页（基本信息与信用档位）
+      description: 仅返回基本信息、信用档位与累计完成单数；不返回精确分值与变更明细。
+      operationId: getPublicUserProfile
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 他人主页信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicUserProfileResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/ServerError'
 
@@ -596,7 +678,7 @@ paths:
     post:
       tags: [Cancellations]
       summary: 应答取消申请
-      description: 被申请方可同意或拒绝；拒绝后申请转入待管理员处理，任务状态保持不变。
+      description: 被申请方可同意或拒绝；拒绝后申请转入待管理员处理，任务状态保持不变。应答须提供责任方：REQUESTER、RESPONDER 或 NONE；拒绝时必须为 NONE。
       operationId: respondToCancellationRequest
       parameters:
         - $ref: '#/components/parameters/CsrfToken'
@@ -630,6 +712,7 @@ paths:
     get:
       tags: [Cancellations, Admin]
       summary: 管理员查询取消申请
+      description: 仅 ADMIN 角色可访问；普通登录用户返回 403。
       operationId: listAdminCancellationRequests
       parameters:
         - name: status
@@ -659,7 +742,7 @@ paths:
     post:
       tags: [Cancellations, Admin]
       summary: 管理员裁决取消争议
-      description: 仅处理关联任务仍未完成的待管理员处理申请；裁决和必要账务操作须原子提交。
+      description: 仅 ADMIN 角色可访问；处理关联任务仍未完成的待管理员处理申请，裁决和必要账务操作须原子提交。须明确责任方 REQUESTER、RESPONDER 或 NONE；SUPPORT_CONTINUE 必须为 NONE。责任判定独立于退款和跑腿员所得金额。
       operationId: arbitrateCancellationRequest
       parameters:
         - $ref: '#/components/parameters/CsrfToken'
@@ -729,6 +812,7 @@ paths:
     get:
       tags: [Appeals, Admin]
       summary: 管理员查询申诉
+      description: 仅 ADMIN 角色可访问；普通登录用户返回 403。
       operationId: listAdminAppeals
       parameters:
         - name: status
@@ -758,7 +842,7 @@ paths:
     post:
       tags: [Appeals, Admin]
       summary: 管理员裁决申诉
-      description: 支持或部分支持时划转金额不得超过被申诉方当前可用余额；任务仍保持 COMPLETED，原结算流水不修改。
+      description: 仅 ADMIN 角色可访问。支持或部分支持时划转金额不得超过被申诉方当前可用余额；任务仍保持 COMPLETED，原结算流水不修改。
       operationId: decideAppeal
       parameters:
         - $ref: '#/components/parameters/CsrfToken'
@@ -802,6 +886,13 @@ paths:
           schema:
             type: boolean
             default: false
+        - name: type
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [TASK, SYSTEM]
+          description: 通知类型；省略表示全部。TASK 为任务进度通知，SYSTEM 为管理员发布的系统通知。
       responses:
         '200':
           description: 分页通知
@@ -841,6 +932,7 @@ paths:
     post:
       tags: [Complaints]
       summary: 提交投诉
+      description: 投诉人来自当前会话。关联任务时仅允许参与者提交，被投诉人省略时取任务另一位参与者；也可不关联任务提交一般问题。
       operationId: createComplaint
       parameters:
         - $ref: '#/components/parameters/CsrfToken'
@@ -861,6 +953,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -870,6 +964,7 @@ paths:
     get:
       tags: [Complaints, Admin]
       summary: 管理员查询投诉
+      description: 仅 ADMIN 可访问；数据库按创建时间、投诉编号倒序分页。状态省略表示全部；空结果和超出末页均成功返回空 items。
       operationId: listAdminComplaints
       parameters:
         - $ref: '#/components/parameters/Page'
@@ -887,6 +982,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ComplaintPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -900,6 +997,7 @@ paths:
     post:
       tags: [Complaints, Admin]
       summary: 管理员处理投诉
+      description: 当前仅保存处理留痕，开放 WARNING、LOG_ONLY、OFFLINE_REFERRAL，不自动通知或执行处罚。保存方式、说明、管理员和时间；事务内加锁，只允许从 PENDING 处理一次，重复或并发处理返回 409 DUPLICATE_ACTION。
       operationId: handleComplaint
       parameters:
         - $ref: '#/components/parameters/CsrfToken'
@@ -957,10 +1055,41 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
 
+  /api/v1/admin/notifications:
+    post:
+      tags: [Notifications, Admin]
+      summary: 管理员发布系统通知
+      description: 仅 ADMIN 可访问；为当前全部已注册用户各写入一条 SYSTEM 类型通知，统一发布时间。系统通知不关联任务，与任务进度通知通过 type 区分；用户各自维护已读状态。
+      operationId: publishSystemNotification
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SystemNotificationRequest'
+      responses:
+        '201':
+          description: 系统通知已发布
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemNotificationPublishResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
   /api/v1/admin/transactions:
     get:
       tags: [Admin]
       summary: 管理员查询交易记录
+      description: 仅 ADMIN 可访问；按用户、任务精确筛选，同时提供时取交集。数据库按创建时间、流水编号倒序分页，返回真实账本记录；空结果及超出末页均成功返回空 items。
       operationId: listAdminTransactions
       parameters:
         - $ref: '#/components/parameters/Page'
@@ -970,11 +1099,16 @@ paths:
           required: false
           schema:
             type: string
+            pattern: '^[1-9][0-9]{0,18}$'
+            maxLength: 19
+          description: 正整数 BIGINT 用户编号，留空表示全部用户。
         - name: taskId
           in: query
           required: false
           schema:
             type: string
+            maxLength: 36
+          description: 精确匹配任务编号，留空表示全部任务。
       responses:
         '200':
           description: 分页交易记录
@@ -982,6 +1116,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TransactionPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1277,9 +1413,11 @@ components:
       properties:
         username:
           type: string
+          maxLength: 50
         password:
           type: string
           format: password
+          maxLength: 128
 
     CsrfToken:
       type: object
@@ -1324,10 +1462,153 @@ components:
             data:
               $ref: '#/components/schemas/User'
 
+    UserProfile:
+      type: object
+      required: [userId, username, displayName, role, reviewCount]
+      properties:
+        userId:
+          type: string
+        username:
+          type: string
+        displayName:
+          type: string
+        phone:
+          type: [string, 'null']
+        role:
+          $ref: '#/components/schemas/UserRole'
+        createdAt:
+          type: string
+          format: date-time
+        rating:
+          type: [number, 'null']
+          description: 作为跑腿员收到的任务评价平均分（保留一位小数）；无评价时为 null。
+        reviewCount:
+          type: integer
+          minimum: 0
+          description: 收到的任务评价数量。
+        creditScore:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 100
+          description: 本人信用分（0-100），初始 80；由信用分服务统一维护，越界按边界截断。
+
+    UserProfileResponse:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponse'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/UserProfile'
+
+    CreditTier:
+      type: string
+      enum: [EXCELLENT, GOOD, WARNING, RESTRICTED]
+      description: 信用档位；EXCELLENT=优秀、GOOD=良好、WARNING=预警、RESTRICTED=受限。
+
+    CreditEventType:
+      type: string
+      enum: [INITIALIZATION, REVIEW_5_STAR, REVIEW_NEUTRAL, REVIEW_LOW_STAR,
+             ON_TIME_COMPLETION, OVERTIME_DELIVERY]
+
+    CreditRecord:
+      type: object
+      required: [recordId, eventType, eventLabel, reason, requestedDelta, actualDelta,
+                 scoreAfter, createdAt]
+      properties:
+        recordId:
+          type: string
+        eventType:
+          $ref: '#/components/schemas/CreditEventType'
+        eventLabel:
+          type: string
+        reason:
+          type: string
+        requestedDelta:
+          type: integer
+        actualDelta:
+          type: integer
+          description: 截断后的实际变动值；0 表示仅留痕。
+        scoreBefore:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 100
+        scoreAfter:
+          type: integer
+          minimum: 0
+          maximum: 100
+        createdAt:
+          type: string
+          format: date-time
+
+    MyCredit:
+      type: object
+      required: [score, tier, tierLabel, permissionHint, recoveryHint, records]
+      properties:
+        score:
+          type: integer
+          minimum: 0
+          maximum: 100
+        tier:
+          $ref: '#/components/schemas/CreditTier'
+        tierLabel:
+          type: string
+        permissionHint:
+          type: string
+        recoveryHint:
+          type: string
+        records:
+          allOf:
+            - $ref: '#/components/schemas/PageInfo'
+            - type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/CreditRecord'
+
+    MyCreditResponse:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponse'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/MyCredit'
+
+    PublicUserProfile:
+      type: object
+      required: [userId, displayName, role, creditTier, creditTierLabel, completedTasks]
+      description: 他人主页只展示基本信息与信用档位，不含精确分值与变更明细。
+      properties:
+        userId:
+          type: string
+        displayName:
+          type: string
+        role:
+          $ref: '#/components/schemas/UserRole'
+        creditTier:
+          $ref: '#/components/schemas/CreditTier'
+        creditTierLabel:
+          type: string
+        completedTasks:
+          type: integer
+          minimum: 0
+          description: 作为跑腿员累计完成的任务数。
+        memberSince:
+          type: string
+          format: date-time
+
+    PublicUserProfileResponse:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponse'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/PublicUserProfile'
+
     UpdateProfileRequest:
       type: object
       additionalProperties: false
-      minProperties: 1
+      required: [displayName]
       properties:
         displayName:
           type: string
@@ -1336,6 +1617,20 @@ components:
         phone:
           type: [string, 'null']
           maxLength: 30
+          pattern: '^[0-9+\-\s]*$'
+
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          type: string
+          maxLength: 128
+        newPassword:
+          type: string
+          minLength: 8
+          maxLength: 128
 
     Task:
       type: object
@@ -1601,22 +1896,30 @@ components:
     CancellationResponseRequest:
       type: object
       additionalProperties: false
-      required: [decision]
+      required: [decision, responsibleParty]
       properties:
         decision:
           type: string
           enum: [APPROVE, REJECT]
+        responsibleParty:
+          type: string
+          enum: [REQUESTER, RESPONDER, NONE]
+          description: 对应取消申请的申请人、被申请人或双方无责。REJECT 时必须为 NONE。
         note:
           type: string
           maxLength: 500
     CancellationArbitrationRequest:
       type: object
       additionalProperties: false
-      required: [ruling, refundAmount, runnerAmount, rulingDetail]
+      required: [ruling, refundAmount, runnerAmount, responsibleParty, rulingDetail]
       properties:
         ruling:
           type: string
           enum: [SUPPORT_REQUESTER_CANCEL, SUPPORT_CONTINUE, CANCEL_PROPORTIONALLY]
+        responsibleParty:
+          type: string
+          enum: [REQUESTER, RESPONDER, NONE]
+          description: 对应取消申请的申请人、被申请人或双方无责。必须与裁决事实一致，且不得从退款或跑腿员所得金额推断；SUPPORT_CONTINUE 时必须为 NONE。
         refundAmount:
           type: integer
           minimum: 0
@@ -1738,10 +2041,14 @@ components:
 
     Notification:
       type: object
-      required: [notificationId, title, content, read, createdAt]
+      required: [notificationId, type, title, content, read, createdAt]
       properties:
         notificationId:
           type: string
+        type:
+          type: string
+          enum: [TASK, SYSTEM]
+          description: TASK 为任务进度通知，SYSTEM 为管理员发布的系统通知。
         title:
           type: string
         content:
@@ -1768,6 +2075,35 @@ components:
                       items:
                         $ref: '#/components/schemas/Notification'
 
+    SystemNotificationRequest:
+      type: object
+      additionalProperties: false
+      required: [title, content]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 100
+        content:
+          type: string
+          minLength: 1
+          maxLength: 500
+    SystemNotificationPublishResponse:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponse'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [recipientCount, publishedAt]
+              properties:
+                recipientCount:
+                  type: integer
+                  minimum: 0
+                publishedAt:
+                  type: string
+                  format: date-time
+
     CreateComplaintRequest:
       type: object
       additionalProperties: false
@@ -1775,10 +2111,15 @@ components:
       properties:
         taskId:
           type: string
+          maxLength: 36
         targetUserId:
           type: string
+          pattern: '^[1-9][0-9]{0,18}$'
+          maxLength: 19
+          description: 被投诉用户编号；关联任务时只能是另一位参与者，省略时服务端补全。
         category:
           type: string
+          minLength: 1
           maxLength: 100
         description:
           type: string
@@ -1786,29 +2127,44 @@ components:
           maxLength: 2000
     ComplaintActionRequest:
       type: object
+      description: 当前仅开放处理留痕；处罚动作及调整字段返回 400，投诉保持待处理。
       additionalProperties: false
       required: [actions, decisionNote]
       properties:
         actions:
           type: array
           minItems: 1
+          maxItems: 7
+          uniqueItems: true
           items:
-            type: string
-            enum: [WARNING, CREDIT_ADJUSTMENT, FINANCIAL_ADJUSTMENT, FUNCTION_RESTRICTION, ACCOUNT_FREEZE, LOG_ONLY, OFFLINE_REFERRAL]
+            $ref: '#/components/schemas/ComplaintAction'
         creditAdjustment:
           type: integer
+          description: 预留字段，当前不允许提交，提交返回 400。
         financialAdjustment:
           type: integer
+          description: 预留字段，当前不允许提交，提交返回 400。
         decisionNote:
           type: string
           minLength: 1
           maxLength: 1000
+      example:
+        actions: [LOG_ONLY]
+        decisionNote: 已核对情况并记录处理结论。
+    ComplaintAction:
+      type: string
+      enum: [WARNING, CREDIT_ADJUSTMENT, FINANCIAL_ADJUSTMENT, FUNCTION_RESTRICTION, ACCOUNT_FREEZE, LOG_ONLY, OFFLINE_REFERRAL]
+      description: 当前仅开放 WARNING（记录提醒与警告）、LOG_ONLY（处理留痕）、OFFLINE_REFERRAL（记录线下移交）；提醒和移交需另行完成，其余处罚暂未开放。
     Complaint:
       type: object
-      required: [complaintId, category, description, status, createdAt]
+      required: [complaintId, reporterId, category, description, status, actions, createdAt]
       properties:
         complaintId:
           type: string
+        reporterId:
+          type: string
+        targetUserId:
+          type: [string, 'null']
         taskId:
           type: [string, 'null']
         category:
@@ -1818,6 +2174,19 @@ components:
         status:
           type: string
           enum: [PENDING, PROCESSED]
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ComplaintAction'
+          description: 已保存的处理方式；待处理时为空。
+        decisionNote:
+          type: [string, 'null']
+        handledBy:
+          type: [string, 'null']
+          description: 处理管理员编号，来自会话。
+        handledAt:
+          type: [string, 'null']
+          format: date-time
         createdAt:
           type: string
           format: date-time
