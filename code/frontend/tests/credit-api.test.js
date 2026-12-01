@@ -3,11 +3,11 @@ import assert from 'node:assert/strict'
 import { createApiClient } from '../src/api/client.js'
 import { createCreditApi } from '../src/api/credit.js'
 
-const now = '2026-11-25T00:00:00Z'
-const summary = { userId: '1', creditScore: 80, creditLevel: 'GOOD', restrictionActive: false,
-  canAcceptNormalTasks: true, requiresPublishReview: false, consecutiveCompletedCount: 0, updatedAt: now }
-const receipt = { eventId: 'e1', userId: '1', status: 'APPLIED', creditRecordId: 'r1', requestedAdjustment: 5,
-  actualAdjustment: 1, scoreBefore: 99, scoreAfter: 100 }
+const now = '2026-12-01T00:00:00Z'
+const admin = { userId: '1', score: 65, tier: 'WARNING', restricted: true, canAcceptTasks: false,
+  publishRequiresReview: true, consecutiveCompletedTasks: 3, restrictionNotice: '仍然受限', recoveryCondition: '恢复 75 分解除' }
+const own = { score: 65, tier: 'WARNING', tierLabel: '预警', permissionHint: '信用受限，恢复至 75 分解除。',
+  recoveryHint: '连续履约恢复', records: { items: [], page: 0, size: 10, total: 0 } }
 const envelope = (data) => Response.json({ code: 'OK', message: 'success', data })
 function setup(reply) {
   const calls = []
@@ -19,72 +19,74 @@ function setup(reply) {
   return { api: createCreditApi(client), calls }
 }
 
-test('管理员信用查询发送真实分页和字符串用户编号，服务端空列表保持成功', async () => {
-  const { api, calls } = setup(() => envelope({ items: [], total: 0, page: 0, size: 20 }))
-  const result = await api.adminCredits({ page: 0, size: 20, userId: '9223372036854775807', reviewPending: false })
-  assert.deepEqual(result.items, [])
-  const url = new URL(calls[0].url, 'http://test.local')
-  assert.equal(url.searchParams.get('userId'), '9223372036854775807')
-  assert.equal(url.searchParams.get('reviewPending'), 'false')
-  assert.equal(url.searchParams.get('page'), '0')
-  assert.equal(calls[0].credentials, 'include')
+test('管理员用户查询使用 /admin/users 和真实 keyword 分页，不伪造全局档位筛选', async () => {
+  const row = { userId: '1', username: 'test', displayName: '测试用户', creditScore: 65, creditTier: 'WARNING', creditRestricted: true, createdAt: now }
+  const { api, calls } = setup(() => envelope({ items: [row], page: 0, size: 20, total: 1 }))
+  const result = await api.adminCredits({ page: 0, size: 20, keyword: 'test' })
+  assert.equal(calls[0].url, '/api/v1/admin/users?page=0&size=20&keyword=test')
+  assert.equal(result.items[0].restrictionActive, true)
+  await assert.rejects(api.adminCredits({ page: 0, size: 20, creditLevel: 'WARNING' }), (error) => error.code === 'VALIDATION_ERROR')
+  assert.equal(calls.length, 1)
 })
 
-test('信用摘要错误或查询到另一用户时显式失败，不能默认为初始分数', async () => {
-  const { api } = setup(() => envelope({ ...summary, creditScore: null }))
-  await assert.rejects(api.myCredit(undefined, '1'), (error) => error.code === 'INVALID_RESPONSE')
-  const other = setup(() => envelope({ ...summary, userId: '2' })).api
-  await assert.rejects(other.adminCredit('1'), (error) => error.code === 'INVALID_RESPONSE')
+test('管理员摘要使用实际路径和 score/tier/restricted 字段，保留 65 分历史限制', async () => {
+  const { api, calls } = setup(() => envelope(admin))
+  assert.equal((await api.adminCredit('1')).canAcceptNormalTasks, false)
+  assert.equal(calls[0].url, '/api/v1/admin/users/1/credit')
+  await assert.rejects(api.adminCredit('2'), (error) => error.code === 'INVALID_RESPONSE')
 })
 
-test('分页响应的页码、条数、总数和信用记录用户不匹配时不能作为成功显示', async () => {
-  for (const response of [{ items: [], total: '0', page: 0, size: 10 },
-    { items: [], total: 0, page: 1, size: 10 }, { items: [], total: 0, page: 0, size: 15 },
-    { items: [{ ...summary, creditScore: 101 }], total: 1, page: 0, size: 10 }]) {
-    await assert.rejects(setup(() => envelope(response)).api.adminCredits({ page: 0, size: 10 }),
-      (error) => error.code === 'INVALID_RESPONSE')
-  }
-  const record = { recordId: 'r1', userId: '2', eventType: 'INITIALIZATION', eventId: 'u2', reason: '初始化',
-    requestedAdjustment: 0, actualAdjustment: 0, scoreBefore: null, scoreAfter: 80, createdAt: now }
-  await assert.rejects(setup(() => envelope({ items: [record], total: 1, page: 0, size: 10 })).api
-    .adminCreditRecords('1', { page: 0, size: 10 }), (error) => error.code === 'INVALID_RESPONSE')
+test('本人查询保持前端 A 的原始 MyCredit DTO，提醒状态不解析中文授予权限', async () => {
+  const { api, calls } = setup(() => envelope(own))
+  assert.equal((await api.myCredit({ page: 0, size: 10 })).score, 65)
+  const state = await api.currentCredit(undefined, '1')
+  assert.equal(state.permissionHint, own.permissionHint)
+  assert.equal(state.userId, '1')
+  assert.equal(state.restrictionActive, null)
+  assert.equal(state.canAcceptNormalTasks, null)
+  assert.equal(calls[0].url, '/api/v1/users/me/credit?page=0&size=10')
 })
 
-test('管理员调整沿用 CSRF 与 Cookie，并传递幂等键，不提交操作者和角色', async () => {
-  const { api, calls } = setup(() => envelope(receipt))
-  const body = { adjustment: 5, reason: '事实依据' }
-  const key = '00000000-0000-4000-8000-000000000001'
-  await api.adjustCredit('1', body, key)
+test('管理员记录使用 /credit/records 和真实 Delta 字段，不要求未返回的来源或管理员 ID', async () => {
+  const record = { recordId: 'r1', eventType: 'INITIALIZATION', eventLabel: '初始化', reason: '初始化',
+    requestedDelta: 0, actualDelta: 0, scoreBefore: null, scoreAfter: 80, createdAt: now }
+  const { api, calls } = setup(() => envelope({ items: [record], page: 1, size: 50, total: 51 }))
+  assert.equal((await api.adminCreditRecords('9223372036854775807', { page: 1, size: 50 })).items[0].scoreAfter, 80)
+  assert.equal(calls[0].url, '/api/v1/admin/users/9223372036854775807/credit/records?page=1&size=50')
+})
+
+test('调整提交 delta/reason 并解析同步摘要，不发送没有后端支持的幂等键或操作者', async () => {
+  const { api, calls } = setup(() => envelope({ ...admin, score: 75, tier: 'GOOD', restricted: false, canAcceptTasks: true, publishRequiresReview: false }))
+  const result = await api.adjustCredit('1', { delta: 10, reason: ' 事实依据 ', role: 'ADMIN' })
+  assert.equal(result.creditScore, 75)
   const write = calls.find((call) => call.method === 'POST')
-  assert.equal(write.url, '/api/v1/admin/credits/1/adjustments')
-  assert.deepEqual(JSON.parse(write.body), body)
+  assert.equal(write.url, '/api/v1/admin/users/1/credit-adjustments')
+  assert.deepEqual(JSON.parse(write.body), { delta: 10, reason: '事实依据' })
   assert.equal(write.headers['X-XSRF-TOKEN'], 'test-csrf')
-  assert.equal(write.headers['Idempotency-Key'], key)
+  assert.equal(write.headers['Idempotency-Key'], undefined)
   assert.equal(write.credentials, 'include')
 })
 
-test('投诉复核确认来源与目标，维持原处理不能收到非零调整的成功回执', async () => {
-  const valid = setup(() => envelope({ ...receipt, complaintId: 'c1' })).api
-  await valid.reviewComplaintCredit('c1', '1', { result: 'ADJUSTED', adjustment: 5, decisionNote: '依据' }, 'key')
-  await assert.rejects(valid.reviewComplaintCredit('c2', '1', { result: 'ADJUSTED', adjustment: 5, decisionNote: '依据' }, 'key'),
-    (error) => error.code === 'INVALID_RESPONSE')
-  await assert.rejects(valid.reviewComplaintCredit('c1', '1', { result: 'UPHELD', decisionNote: '依据' }, 'key'),
-    (error) => error.code === 'INVALID_RESPONSE')
-})
-
-test('复核申请与裁决回执必须属于当前用户和申请，错误回执不模拟成功', async () => {
-  const { api } = setup(() => envelope({ reviewId: 'review-1', userId: '1', status: 'PENDING', reason: '复核依据', createdAt: now }))
-  assert.equal((await api.requestCreditReview({ reason: '复核依据' }, 'key', '1')).status, 'PENDING')
-  await assert.rejects(api.requestCreditReview({ reason: '复核依据' }, 'key', '2'), (error) => error.code === 'INVALID_RESPONSE')
-  const decision = setup(() => envelope({ ...receipt, reviewId: 'review-1' })).api
-  await assert.rejects(decision.decideCreditReview('review-2', '1', { result: 'ADJUSTED', adjustment: 5, decisionNote: '依据' }, 'key'),
-    (error) => error.code === 'INVALID_RESPONSE')
-})
-
-test('查询失败不转成空列表，写操作 409 或网络失败不自动重试', async () => {
-  const { api, calls } = setup(() => Response.json({ code: 'DUPLICATE_ACTION', message: '申请已处理', data: null }, { status: 409 }))
-  await assert.rejects(api.adjustCredit('1', { adjustment: 5, reason: '依据' }, 'key'), (error) => error.status === 409)
+test('信用调整超时或服务器失败只发送一次，不能假定幂等并自动重试', async () => {
+  const { api, calls } = setup(() => Response.json({ code: 'INTERNAL_ERROR', message: '结果未知', data: null }, { status: 500 }))
+  await assert.rejects(api.adjustCredit('1', { delta: 5, reason: '依据' }), (error) => error.status === 500)
   assert.equal(calls.filter((call) => call.method === 'POST').length, 1)
-  const missing = setup(() => Response.json({ code: 'RESOURCE_NOT_FOUND', message: '信用服务未接入', data: null }, { status: 404 })).api
-  await assert.rejects(missing.adminCredits({ page: 0, size: 10 }), (error) => error.status === 404)
+})
+
+test('发布复核使用 PENDING_REVIEW 与 decision/note，驳回回执必须为已取消', async () => {
+  const task = { taskId: 'task-1', publisherId: '1', title: '测试任务', publicationReviewStatus: 'PENDING_REVIEW', status: 'WAITING_FOR_TAKER' }
+  const list = setup(() => envelope({ items: [task], page: 0, size: 10, total: 1 }))
+  await list.api.publicationReviews({ page: 0, size: 10, status: 'PENDING_REVIEW' })
+  assert.equal(list.calls[0].url, '/api/v1/admin/task-publication-reviews?page=0&size=10&status=PENDING_REVIEW')
+  const reject = setup(() => envelope({ ...task, publicationReviewStatus: 'REJECTED', status: 'CANCELLED' }))
+  await reject.api.decidePublicationReview('task-1', { decision: 'REJECT', note: '核对依据' })
+  assert.deepEqual(JSON.parse(reject.calls.find((call) => call.method === 'POST').body), { decision: 'REJECT', note: '核对依据' })
+  await assert.rejects(setup(() => envelope({ ...task, publicationReviewStatus: 'REJECTED' })).api
+    .decidePublicationReview('task-1', { decision: 'REJECT', note: '依据' }), (error) => error.code === 'INVALID_RESPONSE')
+})
+
+test('无效分数和分页响应显式失败，不回退为默认分或空列表', async () => {
+  await assert.rejects(setup(() => envelope({ ...own, score: null })).api.currentCredit(undefined, '1'), (error) => error.code === 'INVALID_RESPONSE')
+  await assert.rejects(setup(() => envelope({ items: [], total: 0, page: 1, size: 10 })).api
+    .adminCreditRecords('1', { page: 0, size: 10 }), (error) => error.code === 'INVALID_RESPONSE')
 })

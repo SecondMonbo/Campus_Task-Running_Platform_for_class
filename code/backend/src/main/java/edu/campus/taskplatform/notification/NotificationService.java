@@ -72,8 +72,28 @@ public class NotificationService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void notify(Long userId, String title, String content, String relatedTaskId) {
+        notify(userId, NotificationType.TASK, title, content, relatedTaskId);
+    }
+
+    /**
+     * 按指定类型写入通知（任务进度、系统通知、信用分变动）。独立事务，失败不影响业务主流程。
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void notify(Long userId, NotificationType type, String title, String content,
+                       String relatedTaskId) {
         Notification notification = new Notification(UUID.randomUUID().toString(), userId,
-                NotificationType.TASK, title, content, relatedTaskId, Instant.now());
+                type, title, content, relatedTaskId, Instant.now());
+        repository.save(notification);
+    }
+
+    /**
+     * 写入一条不关联任务的系统通知（当前用于信用分与限制状态变化）。
+     * 独立事务，失败不影响信用分主流程。
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void notifySystem(Long userId, String title, String content) {
+        Notification notification = new Notification(UUID.randomUUID().toString(), userId,
+                NotificationType.SYSTEM, title, content, null, Instant.now());
         repository.save(notification);
     }
 

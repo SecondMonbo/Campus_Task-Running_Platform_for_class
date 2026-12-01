@@ -26,6 +26,7 @@ export const api = {
   },
   myTasks: (query, signal) => page('/users/me/tasks', query, signal),
   profile: (signal) => get('/users/me/profile', undefined, signal),
+  publicProfile: (userId, signal) => get(`/users/${id(userId)}/profile`, undefined, signal),
   updateProfile: (body) => client.request('/users/me', { method: 'PATCH', body }),
   changePassword: (body) => post('/users/me/password', body),
   tasks: (query, signal) => page('/tasks', query, signal),
@@ -53,9 +54,8 @@ export const api = {
   decideAppeal: (appealId, body) => post(`/admin/appeals/${id(appealId)}/decision`, body),
   handleComplaint: async (complaintId, body, targetUserId) => {
     const result = await post(`/admin/complaints/${id(complaintId)}/actions`, body)
-    if ((body.actions?.includes('CREDIT_ADJUSTMENT') &&
-      !isComplaintCreditReceipt(result, complaintId, body.creditAdjustment, targetUserId)) ||
-      (body.complaintResult && result?.complaintResult !== body.complaintResult))
+    if (body.actions?.includes('CREDIT_ADJUSTMENT') &&
+      !isComplaintCreditReceipt(result, complaintId, body.creditAdjustment, targetUserId))
       throw new ApiError('投诉处理回执不完整，请刷新列表核对，勿重复提交处罚。', 0, 'INVALID_RESPONSE')
     return result
   },

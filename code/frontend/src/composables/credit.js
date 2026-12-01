@@ -5,7 +5,7 @@ import { revision, session, useResource } from './state.js'
 const currentCreditKey = Symbol('current-credit')
 const empty = { data: { value: null }, lastKnown: { value: null }, loading: { value: false }, error: { value: null }, reload() {} }
 
-export function createCurrentCreditResource(loadCredit = api.myCredit, currentSession = session, changeSource = revision) {
+export function createCurrentCreditResource(loadCredit = api.currentCredit, currentSession = session, changeSource = revision) {
   const resource = useResource((signal) => {
     const userId = currentSession.value?.userId
     return userId ? loadCredit(signal, userId) : Promise.resolve(null)

@@ -50,7 +50,7 @@ async function submit() {
   try {
     const task = await api.createTask(draft)
     changed()
-    const pendingReview = task.publicationReviewStatus === 'PENDING'
+    const pendingReview = task.publicationReviewStatus === 'PENDING_REVIEW'
     notify(pendingReview ? `任务“${task.title}”已提交复核，通过后才会公开，报酬已冻结。` : `任务“${task.title}”发布成功，报酬已冻结。`)
     await router.push(pendingReview ? { name: 'task-detail', params: { taskId: task.taskId } } : '/tasks')
   } catch (failure) {

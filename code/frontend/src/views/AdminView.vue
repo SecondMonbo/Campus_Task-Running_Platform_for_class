@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { api } from '../api/index.js'
 import { session, usePaged } from '../composables/state.js'
 import { formatDate, formatNumber, taskStatuses, transactionTypes } from '../domain/tasks.js'
@@ -10,7 +11,9 @@ import AppIcon from '../components/AppIcon.vue'
 import AsyncPanel from '../components/AsyncPanel.vue'
 import PageControls from '../components/PageControls.vue'
 import CreditReviewModal from '../components/CreditReviewModal.vue'
-import { canReviewComplaint, creditStatuses, signedCredit } from '../domain/credit.js'
+import { canReviewComplaint, signedCredit } from '../domain/credit.js'
+const router = useRouter()
+const verifyCredit = (userId) => router.push({ name: 'admin-credit', query: { userId } })
 const section = ref('cancellation-requests')
 const status = ref('PENDING_ADMIN')
 const keyword = ref('')
@@ -106,6 +109,7 @@ const labelForStatus = (value) => statuses.value[value] ?? value
       </div>
       <div class="heading-actions">
         <RouterLink to="/admin/credit" class="button secondary">信用分查询</RouterLink>
+        <RouterLink :to="{ name: 'admin-credit', query: { section: 'publications' } }" class="button secondary">任务发布复核</RouterLink>
         <button class="button primary" @click="noticeOpen = true">
           <AppIcon name="megaphone" :size="16" />
           发布系统通知
@@ -267,9 +271,7 @@ const labelForStatus = (value) => statuses.value[value] ?? value
                     <small v-if="item.decisionNote">处理说明：{{ item.decisionNote }}</small>
                     <small v-if="item.handledBy">处理管理员 #{{ item.handledBy }}</small>
                     <template v-if="item.actions?.includes('CREDIT_ADJUSTMENT')">
-                      <small>请求扣分 {{ signedCredit(item.creditAdjustment) }} · 实际变动 {{ signedCredit(item.creditActualAdjustment) }}</small>
-                      <small>{{ creditStatuses[item.creditStatus] || '信用处理状态待核对' }}</small>
-                      <small v-if="item.creditRecordId">信用记录 #{{ item.creditRecordId }}</small>
+                      <small>已提交信用扣分 {{ signedCredit(item.creditAdjustment) }}，实际变动请核对信用记录。</small>
                     </template>
                   </td>
                   <td>
@@ -290,8 +292,7 @@ const labelForStatus = (value) => statuses.value[value] ?? value
                       处理
                     </button>
                     <span v-else class="small muted">已处理</span>
-                    <button v-if="canReviewComplaint(item)" class="button secondary small" @click="creditReview = item">复核扣分</button>
-                    <small v-else-if="item.actions?.includes('CREDIT_ADJUSTMENT')" class="muted">{{ item.creditStatus === 'PENDING' ? '记分完成后可复核' : '复核尚未开放或状态需核对' }}</small>
+                    <button v-if="canReviewComplaint(item)" class="button secondary small" @click="creditReview = item">复核信用</button>
                   </td>
                 </tr>
               </tbody>
@@ -420,7 +421,7 @@ const labelForStatus = (value) => statuses.value[value] ?? value
       />
     </section>
     <AdminDecision v-if="selected" :kind="section" :record="selected" @close="selected = null" />
-    <CreditReviewModal v-if="creditReview" mode="complaint" :record="creditReview" @close="creditReview = null" />
+    <CreditReviewModal v-if="creditReview" mode="complaint" :record="creditReview" @close="creditReview = null" @verify="verifyCredit" />
     <SystemNoticeModal v-if="noticeOpen" @close="noticeOpen = false" />
   </section>
 </template>
