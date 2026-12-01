@@ -1,5 +1,7 @@
 # 前后端接口差异与 ID 统一
 
+前端信用管理已按已合并的后端实现对齐，统一以 `openapi.yaml` 和实际 Controller/DTO 为准。旧信用草案已移除：管理员查询使用 `/admin/users` 与 `/admin/users/{userId}/credit`，调整使用 `{delta, reason}`；发布复核状态为 `PENDING_REVIEW`。不存在独立的用户信用复核申请、投诉扣分复核或信用事件进度查询接口，前端不再调用这些规划路径。
+
 盘点依据：`frontend/src/api/index.js`、前端页面调用、后端 Spring Controller、`openapi.yaml` 和 `API约定.md`。接口路径均省略公共前缀 `/api/v1`。
 
 ## ID 规则
