@@ -1,8 +1,8 @@
 package edu.campus.taskplatform.complaint;
 
 /**
- * 投诉处理方式。当前开放留痕类（提醒警告、记入记录、线下移交）与投诉成立扣分；
- * 账务处理、功能限制、冻结账号仍属未开放边界。
+ * 投诉处理动作。当前开放警告/留痕/线下移交与信用扣分；
+ * 账务调整、功能限制和冻结账号仍未开放。
  */
 public enum ComplaintAction {
 	WARNING,
@@ -13,13 +13,15 @@ public enum ComplaintAction {
 	LOG_ONLY,
 	OFFLINE_REFERRAL;
 
-	/** 仅留痕、不触发任何处罚动作的处理方式。 */
 	public boolean supportsRecordOnly() {
 		return this == WARNING || this == LOG_ONLY || this == OFFLINE_REFERRAL;
 	}
 
-	/** 本阶段服务端已开放执行的处理方式。 */
-	public boolean isOpen() {
-		return supportsRecordOnly() || this == CREDIT_ADJUSTMENT;
+	public boolean supportsCreditAdjustment() {
+		return this == CREDIT_ADJUSTMENT;
+	}
+
+	public boolean isSupported() {
+		return supportsRecordOnly() || supportsCreditAdjustment();
 	}
 }
