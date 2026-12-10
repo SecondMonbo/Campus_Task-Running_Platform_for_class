@@ -57,10 +57,6 @@ public class Task {
     @Column(nullable = false, length = 32)
     private TaskStatus status;
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "review_status", nullable = false, length = 32)
-    private TaskReviewStatus reviewStatus = TaskReviewStatus.APPROVED;
-
     @Column(name = "published_at", nullable = false)
     private Instant publishedAt;
 
@@ -107,14 +103,8 @@ public class Task {
         this.pickupLocation = pickupLocation;
         this.deliveryLocation = deliveryLocation;
         this.status = TaskStatus.WAITING_FOR_TAKER;
-        this.reviewStatus = TaskReviewStatus.APPROVED;
         this.publishedAt = publishedAt;
         this.publicationReviewStatus = PublicationReviewStatus.NOT_REQUIRED;
-    }
-
-    /** 低分用户发布时进入待复核；复核状态由管理端复核流程推进。 */
-    public void markPendingReview() {
-        this.reviewStatus = TaskReviewStatus.PENDING_REVIEW;
     }
 
     public String getTaskId() {
@@ -187,14 +177,6 @@ public class Task {
 
     public void setStatus(TaskStatus status) {
         this.status = status;
-    }
-
-    public TaskReviewStatus getReviewStatus() {
-        return reviewStatus;
-    }
-
-    public void setReviewStatus(TaskReviewStatus reviewStatus) {
-        this.reviewStatus = reviewStatus;
     }
 
     public Instant getPublishedAt() {
