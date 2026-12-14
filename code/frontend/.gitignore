@@ -16,6 +16,13 @@ dist-ssr
 .playwright-cli/
 output/playwright/
 
+# 录屏产物（体积大，不入库）
+e2e/.runs/
+e2e/videos/
+e2e/__frame.png
+test-results/
+playwright-report/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

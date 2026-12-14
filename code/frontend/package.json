@@ -12,13 +12,23 @@
     "dev:apifox": "vite --mode apifox",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "record": "playwright test",
+    "record:v1": "playwright test e2e/v1-query.spec.js",
+    "record:v2": "playwright test e2e/v2-complaint.spec.js",
+    "record:v3": "playwright test e2e/v3-notice.spec.js",
+    "record:v4": "playwright test e2e/v4-credit.spec.js",
+    "record:v5": "playwright test e2e/v5-task-review.spec.js",
+    "record:v6": "playwright test e2e/v6-permission.spec.js",
+    "record:mp4": "node e2e/convert-videos.mjs"
   },
   "dependencies": {
     "vue": "^3.5.42",
     "vue-router": "^4.6.4"
   },
   "devDependencies": {
+    "@ffmpeg-installer/ffmpeg": "^1.1.0",
+    "@playwright/test": "^1.65.2",
     "@vitejs/plugin-vue": "^6.0.8",
     "vite": "^8.3.0"
   }
