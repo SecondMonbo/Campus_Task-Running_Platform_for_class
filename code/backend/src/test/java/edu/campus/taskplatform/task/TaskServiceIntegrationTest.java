@@ -16,6 +16,10 @@ import edu.campus.taskplatform.credit.CreditScoreRecord;
 import edu.campus.taskplatform.credit.CreditScoreRecordRepository;
 import edu.campus.taskplatform.credit.CreditScoreRepository;
 import edu.campus.taskplatform.credit.CreditScoreService;
+import edu.campus.taskplatform.dispute.cancellation.CancellationRequestEntity;
+import edu.campus.taskplatform.dispute.cancellation.CancellationRequestRepository;
+import edu.campus.taskplatform.dispute.cancellation.CancellationRuling;
+import edu.campus.taskplatform.dispute.cancellation.ResponsibleParty;
 import edu.campus.taskplatform.task.dto.CreateReviewRequest;
 import edu.campus.taskplatform.task.dto.TaskCreateRequest;
 import edu.campus.taskplatform.task.dto.TaskReviewView;
@@ -97,11 +101,15 @@ class TaskServiceIntegrationTest {
     @Autowired
     CreditEventRepository creditEventRepository;
 
+    @Autowired
+    CancellationRequestRepository cancellationRequestRepository;
+
     private CurrentUser publisher;
     private CurrentUser runner;
 
     @BeforeEach
     void setUp() {
+        cancellationRequestRepository.deleteAll();
         creditEventRepository.deleteAll();
         creditRecordRepository.deleteAll();
         creditScoreRepository.deleteAll();
@@ -515,6 +523,41 @@ class TaskServiceIntegrationTest {
 
         // 两个任务各按时 +1（共 +2）；超出 30 天滚动窗口的旧低星不参与去重，本次仍按首次低星扣 -3。
         assertEquals(79, creditScoreService.scoreOf(runnerId));
+    }
+
+    @Test
+    void C08_pendingAdminCancellationPausesDeliveryAndCompletion() {
+        String taskId = publish("取消争议", 30).getTaskId();
+        taskService.acceptTask(runner, taskId);
+        CancellationRequestEntity deliveryBlock = CancellationRequestEntity.create(
+                taskId, publisher.userId(), "测试取消");
+        deliveryBlock.reject(runner.userId(), Instant.now(), null);
+        cancellationRequestRepository.saveAndFlush(deliveryBlock);
+
+        TaskException deliverEx = assertThrows(TaskException.class,
+                () -> taskService.deliverTask(runner, taskId));
+        assertEquals(ErrorCode.TASK_STATE_CONFLICT, deliverEx.getErrorCode());
+        assertEquals(TaskStatus.IN_PROGRESS, taskRepository.findById(taskId).orElseThrow().getStatus());
+
+        String secondId = publish("取消争议-验收", 30).getTaskId();
+        taskService.acceptTask(runner, secondId);
+        taskService.deliverTask(runner, secondId);
+        CancellationRequestEntity completeBlock = CancellationRequestEntity.create(
+                secondId, publisher.userId(), "测试取消");
+        completeBlock.reject(runner.userId(), Instant.now(), null);
+        cancellationRequestRepository.saveAndFlush(completeBlock);
+
+        TaskException completeEx = assertThrows(TaskException.class,
+                () -> taskService.completeTask(publisher, secondId));
+        assertEquals(ErrorCode.TASK_STATE_CONFLICT, completeEx.getErrorCode());
+        assertEquals(TaskStatus.WAITING_FOR_ACCEPTANCE,
+                taskRepository.findById(secondId).orElseThrow().getStatus());
+
+        completeBlock.arbitrate(99L, Instant.now(), CancellationRuling.SUPPORT_CONTINUE,
+                ResponsibleParty.NONE, "继续履约", 0, 0);
+        cancellationRequestRepository.saveAndFlush(completeBlock);
+        TaskView completed = taskService.completeTask(publisher, secondId);
+        assertEquals(TaskStatus.COMPLETED, completed.getStatus());
     }
 
     // ---------------- 并发接单 ----------------

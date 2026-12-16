@@ -8,6 +8,8 @@ import edu.campus.taskplatform.credit.CreditEventPublisher;
 import edu.campus.taskplatform.credit.CreditEventType;
 import edu.campus.taskplatform.credit.CreditScore;
 import edu.campus.taskplatform.credit.CreditScoreService;
+import edu.campus.taskplatform.dispute.cancellation.CancellationRequestRepository;
+import edu.campus.taskplatform.dispute.cancellation.CancellationStatus;
 import edu.campus.taskplatform.notification.NotificationService;
 import edu.campus.taskplatform.common.PageResult;
 import edu.campus.taskplatform.common.TaskException;
@@ -62,6 +64,7 @@ public class TaskService {
     private final NotificationService notificationService;
     private final CreditScoreService creditScoreService;
     private final CreditEventPublisher creditEvents;
+    private final CancellationRequestRepository cancellationRequestRepository;
 
     public TaskService(TaskRepository taskRepository,
                        TaskOperationLogRepository operationLogRepository,
@@ -69,7 +72,8 @@ public class TaskService {
                        AccountingService accounting,
                        NotificationService notificationService,
                        CreditScoreService creditScoreService,
-                       CreditEventPublisher creditEvents) {
+                       CreditEventPublisher creditEvents,
+                       CancellationRequestRepository cancellationRequestRepository) {
         this.taskRepository = taskRepository;
         this.operationLogRepository = operationLogRepository;
         this.reviewRepository = reviewRepository;
@@ -77,6 +81,7 @@ public class TaskService {
         this.notificationService = notificationService;
         this.creditScoreService = creditScoreService;
         this.creditEvents = creditEvents;
+        this.cancellationRequestRepository = cancellationRequestRepository;
     }
 
     // ---------------------------------------------------------------
@@ -281,6 +286,7 @@ public class TaskService {
         if (task.getStatus() != TaskStatus.IN_PROGRESS) {
             throw new TaskException(ErrorCode.TASK_STATE_CONFLICT, "该任务当前不可确认送达");
         }
+        requireNoPendingCancellationArbitration(task, "确认送达");
         task.setStatus(TaskStatus.WAITING_FOR_ACCEPTANCE);
         task.setDeliveredAt(Instant.now());
         taskRepository.save(task);
@@ -310,6 +316,7 @@ public class TaskService {
         if (task.getStatus() != TaskStatus.WAITING_FOR_ACCEPTANCE) {
             throw new TaskException(ErrorCode.TASK_STATE_CONFLICT, "该任务当前不可确认完成");
         }
+        requireNoPendingCancellationArbitration(task, "确认完成");
         Long runnerId = task.getRunnerId();
         long reward = task.getReward();
         task.setStatus(TaskStatus.COMPLETED);
@@ -401,6 +408,15 @@ public class TaskService {
     private void requireOwner(CurrentUser actor, Task task) {
         if (!task.getPublisherId().equals(actor.userId())) {
             throw new TaskException(ErrorCode.FORBIDDEN, "无权操作该任务");
+        }
+    }
+
+    /** 取消申请被拒绝、等待管理员裁决期间，暂停送达与验收，避免提前结算。 */
+    private void requireNoPendingCancellationArbitration(Task task, String operation) {
+        if (cancellationRequestRepository.existsByTaskIdAndStatusIn(task.getTaskId(),
+                List.of(CancellationStatus.PENDING_ADMIN))) {
+            throw new TaskException(ErrorCode.TASK_STATE_CONFLICT,
+                    "取消申请待管理员裁决，任务暂不可" + operation);
         }
     }
 
